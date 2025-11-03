@@ -1,0 +1,89 @@
+
+db = db.getSiblingDB("techstore_inventory");
+
+
+// 1) Crear colección con validador (idempotente)
+if (!db.getCollectionInfos({ name: "productos" }).length) {
+  db.createCollection("productos", {
+    validator: {
+      $jsonSchema: {
+        bsonType: "object",
+        required: ["sku", "nombre", "precio_unitario", "stock", "especificaciones"],
+        properties: {
+          sku: { bsonType: "string", description: "Identificador único del producto (string)" },
+          nombre: { bsonType: "string", description: "Nombre del producto" },
+          precio_unitario: { bsonType: ["double","decimal","int","long"], minimum: 0, description: "Precio >= 0" },
+          stock: { bsonType: ["int","long"], minimum: 0, description: "Stock >= 0" },
+          especificaciones: { bsonType: "object", description: "Documento flexible con atributos técnicos" }
+        }
+      }
+    },
+    validationLevel: "moderate",
+    validationAction: "error"
+  });
+}
+
+// 2) Índice único en sku (idempotente)
+db.productos.createIndex({ sku: 1 }, { unique: true, name: "ux_sku" });
+
+// 3) Inserciones de ejemplo (saltará si ya existen por el índice único)
+try {
+  db.productos.insertMany([
+    {
+      sku: "TV123",
+      nombre: "Smart TV 55” Samsung",
+      precio_unitario: 799.99,
+      stock: 10,
+      especificaciones: { resolucion: "4K UHD", panel: "OLED", garantia_meses: 24, hdmi: 3 }
+    },
+    {
+      sku: "LAP456",
+      nombre: "Laptop HP 15” Core i7",
+      precio_unitario: 999.50,
+      stock: 5,
+      especificaciones: { ram_gb: 16, almacenamiento: "512GB SSD", so: "Windows 11", pantalla: "15.6\"" }
+    },
+    {
+      sku: "CEL789",
+      nombre: "Smartphone Xiaomi Redmi Note 13",
+      precio_unitario: 285.00,
+      stock: 25,
+      especificaciones: { camara_mp: 108, bateria_mah: 5000, so: "Android 14", dual_sim: true }
+    }
+  ], { ordered: false });
+} catch (e) {
+  // Si hay duplicados por el índice único, no interrumpe el script
+  print("InsertMany: algunos documentos ya existían o índice impidió duplicados.");
+}
+
+// 4) Consultas de verificación
+print("-- Conteo de productos:");
+printjson(db.productos.countDocuments({}));
+
+print("-- Productos con stock <= 10:");
+db.productos.find({ stock: { $lte: 10 } }).pretty();
+
+print("-- Promedio de precio por prefijo SKU:");
+db.productos.aggregate([
+  { $project: { sku_prefix: { $substrCP: ["$sku", 0, 3] }, precio_unitario: 1 } },
+  { $group: { _id: "$sku_prefix", avg_precio: { $avg: "$precio_unitario" } } }
+]).forEach(printjson);
+
+// 5) Ejemplos de actualización
+db.productos.updateOne({ sku: "CEL789" }, { $inc: { stock: -2 } }); // Venta
+db.productos.updateOne({ sku: "CEL789" }, { $set: { "especificaciones.color": "Negro" } });
+
+// 6) Upsert (inserta si no existe)
+db.productos.updateOne(
+  { sku: "AUD111" },
+  { $set: {
+      nombre: "Audífonos Bluetooth XYZ",
+      precio_unitario: 49.90,
+      stock: 50,
+      especificaciones: { bluetooth: "5.3", microfono: true, autonomia_horas: 30 }
+    } },
+  { upsert: true }
+);
+
+// 7) Ver todo
+db.productos.find().pretty();
